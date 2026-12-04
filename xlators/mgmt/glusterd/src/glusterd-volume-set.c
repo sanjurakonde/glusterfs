@@ -721,6 +721,26 @@ validate_statedump_path(glusterd_volinfo_t *volinfo, dict_t *dict, char *key,
     return ret;
 }
 
+#ifndef BUILD_GNFS
+static int
+validate_nfs_disable_no_gnfs(glusterd_volinfo_t *volinfo, dict_t *dict,
+                             char *key, char *value, char **op_errstr)
+{
+    gf_boolean_t b = _gf_false;
+
+    if (gf_string2boolean(value, &b) || !b) {
+        gf_asprintf(op_errstr,
+                    "Gluster NFS server is not built in this release; "
+                    "%s can only be set to 'on'",
+                    key);
+        gf_msg(THIS->name, GF_LOG_ERROR, 0, GD_MSG_INVALID_ENTRY, "%s",
+               *op_errstr);
+        return -1;
+    }
+    return 0;
+}
+#endif
+
 /* dispatch table for VOLUME SET
  * -----------------------------
  *
@@ -2243,6 +2263,20 @@ struct volopt_map_entry glusterd_volopt_map[] = {
      .type = GLOBAL_DOC,
      .op_version = GD_OP_VERSION_3_7_0},
 
+#else  /* !BUILD_GNFS */
+    /* gNFS is not built, but "nfs.disable" is still stored in the volinfo
+     * of every volume created by older releases (and by default in this one).
+     * Keep the key known to glusterd, so that it is neither dropped while
+     * restoring the volinfo nor while writing it back to the store; otherwise
+     * the volume checksum differs across peers during rolling upgrades
+     * (issue #4016). */
+    {.key = NFS_DISABLE_MAP_KEY,
+     .voltype = "nfs/server",
+     .option = "!nfs-disable",
+     .value = "on",
+     .type = NO_DOC,
+     .op_version = 1,
+     .validate_fn = validate_nfs_disable_no_gnfs},
 #endif /* BUILD_GNFS */
 
     /* Other options which don't fit any place above */
