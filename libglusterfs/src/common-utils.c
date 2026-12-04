@@ -638,6 +638,12 @@ gf_print_trace(int32_t signum, glusterfs_ctx_t *ctx)
     };
     call_stack_t *stack = NULL;
 
+    /* The crashing thread's THIS may point to an xlator that has already
+     * been freed (e.g. a graph torn down concurrently). Logging functions
+     * dereference THIS (THIS->graph, THIS->name ...), which would cause a
+     * nested crash and hide the original backtrace. Use the global xlator. */
+    THIS = &global_xlator;
+
     /* Now every gf_log call will just write to a buffer and when the
      * buffer becomes full, its written to the log-file. Suppose the process
      * crashes and prints the backtrace in the log-file, then the previous

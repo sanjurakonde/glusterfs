@@ -2715,6 +2715,7 @@ socket_event_handler(int fd, int idx, int gen, void *data, int poll_in,
     int ret = -1;
     glusterfs_ctx_t *ctx = NULL;
     gf_boolean_t socket_closed = _gf_false, notify_handled = _gf_false;
+    xlator_t *old_THIS = THIS;
 
     this = data;
 
@@ -2820,6 +2821,13 @@ socket_event_handler(int fd, int idx, int gen, void *data, int poll_in,
 
         socket_closed = socket_event_poll_err(this, gen, idx);
 
+        /* The disconnect notification may have been the last CHILD_DOWN of
+         * a graph being cleaned up, in which case this->xl may already have
+         * been freed by glusterfs_graph_cleanup(). Don't keep pointing THIS
+         * to it: the unrefs below can end up in socket fini(), which logs
+         * and dereferences THIS (issue #4369). */
+        THIS = old_THIS;
+
         if (socket_closed)
             rpc_transport_unref(this);
 
@@ -2828,6 +2836,7 @@ socket_event_handler(int fd, int idx, int gen, void *data, int poll_in,
     }
 
 out:
+    THIS = old_THIS;
     rpc_transport_unref(this);
 }
 

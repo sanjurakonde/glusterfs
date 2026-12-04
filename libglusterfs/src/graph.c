@@ -175,6 +175,19 @@ glusterfs_mux_xlator_unlink(xlator_t *pxl, xlator_t *cxl)
     if (next_child)
         next_child->prev = xl;
 
+    /* Also drop pxl from cxl's parents list, otherwise notifications
+     * from the (being destroyed) child graph can still reach pxl. */
+    if (unlink) {
+        for (tmp = &cxl->parents; *tmp; tmp = &(*tmp)->next) {
+            if ((*tmp)->xlator == pxl) {
+                xlator_list_t *parent = *tmp;
+                *tmp = (*tmp)->next;
+                GF_FREE(parent);
+                break;
+            }
+        }
+    }
+
     GF_FREE(unlink);
     return next_child;
 }
@@ -1890,7 +1903,8 @@ glusterfs_mux_volfile_reconfigure(FILE *newvolfile_fp, glusterfs_ctx_t *ctx,
     }
     newvolfile_graph->last_xl = glusterfs_get_last_xlator(newvolfile_graph);
 
-    glusterfs_graph_prepare(newvolfile_graph, ctx, newvolfile_graph->first);
+    glusterfs_graph_prepare(newvolfile_graph, ctx,
+                            ((xlator_t *)newvolfile_graph->first)->name);
 
     if (!is_graph_topology_equal(oldvolfile_graph, newvolfile_graph)) {
         ret = snprintf(vol_id, sizeof(vol_id), "%s", volfile_obj->vol_id);

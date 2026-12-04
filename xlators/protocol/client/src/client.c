@@ -90,38 +90,72 @@ out:
 int
 client_notify_dispatch_uniq(xlator_t *this, int32_t event, void *data, ...)
 {
+    int ret = 0;
     clnt_conf_t *conf = this->private;
     glusterfs_ctx_t *ctx = this->ctx;
     glusterfs_graph_t *graph = this->graph;
+    gf_boolean_t last_child_down = _gf_false;
 
     pthread_mutex_lock(&ctx->notify_lock);
     {
         while (ctx->notifying)
             pthread_cond_wait(&ctx->notify_cond, &ctx->notify_lock);
 
-        if (client_is_last_child_down(this, event, data) && graph) {
-            pthread_mutex_lock(&graph->mutex);
-            {
-                graph->parent_down++;
-                if (graph->parent_down == graph_total_client_xlator(graph)) {
-                    graph->used = 0;
-                    pthread_cond_broadcast(&graph->child_down_cond);
-                }
-            }
-            pthread_mutex_unlock(&graph->mutex);
+        last_child_down = client_is_last_child_down(this, event, data) && graph;
+
+        if (conf->last_sent_event == event) {
+            /* Nothing to propagate. */
+            if (last_child_down)
+                goto signal_graph;
+            goto unlock;
         }
+
+        /* Mark ourselves as notifying while still holding notify_lock.
+         * Earlier, the lock was dropped between waking up
+         * glusterfs_graph_cleanup() (by setting graph->used = 0) and setting
+         * ctx->notifying in client_notify_dispatch(). In that window the
+         * cleanup thread could fini/destroy the graph while this thread was
+         * about to walk it in default_notify() (issue #4369). */
+        ctx->notifying = 1;
     }
     pthread_mutex_unlock(&ctx->notify_lock);
 
-    if (conf->last_sent_event == event)
-        return 0;
+    ret = default_notify(this, event, data);
 
-    return client_notify_dispatch(this, event, data);
+    /* NB (Even) with MT-epoll and EPOLLET|EPOLLONESHOT we are guaranteed
+     * that there would be atmost one poller thread executing this
+     * notification function. This allows us to update last_sent_event
+     * without explicit synchronization. See epoll(7).
+     */
+    conf->last_sent_event = event;
+
+    pthread_mutex_lock(&ctx->notify_lock);
+    {
+        ctx->notifying = 0;
+        pthread_cond_broadcast(&ctx->notify_cond);
+        if (!last_child_down)
+            goto unlock;
+    signal_graph:
+        /* Only now, once the notification has completely walked the graph,
+         * allow the graph cleanup to proceed. */
+        pthread_mutex_lock(&graph->mutex);
+        {
+            graph->parent_down++;
+            if (graph->parent_down == graph_total_client_xlator(graph)) {
+                graph->used = 0;
+                pthread_cond_broadcast(&graph->child_down_cond);
+            }
+        }
+        pthread_mutex_unlock(&graph->mutex);
+    }
+unlock:
+    pthread_mutex_unlock(&ctx->notify_lock);
 
     /* Please avoid any code that access xlator object here
      * Because for a child down event, once we do the signal
      * we will start cleanup.
      */
+    return ret;
 }
 
 int
@@ -156,7 +190,7 @@ client_notify_dispatch(xlator_t *this, int32_t event, void *data, ...)
     pthread_mutex_lock(&ctx->notify_lock);
     {
         ctx->notifying = 0;
-        pthread_cond_signal(&ctx->notify_cond);
+        pthread_cond_broadcast(&ctx->notify_cond);
     }
     pthread_mutex_unlock(&ctx->notify_lock);
 
