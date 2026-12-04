@@ -370,7 +370,8 @@ runner_start(runner_t *runner)
     status = posix_spawnp(&runner->chpid, runner->argv[0], file_actionsp, attrp,
                           runner->argv, environ);
     if (status != 0) {
-        errno_priv = errno;
+        /* posix_spawnp() returns the error number and does not set errno */
+        errno_priv = status;
         sys_close(xpi[0]);
         sys_close(xpi[1]);
         for (i = 0; i < 3; i++) {

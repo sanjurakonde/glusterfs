@@ -483,6 +483,15 @@ glusterd_check_gsync_present(int *valid_state)
     char *ptr = NULL;
     int ret = 0;
 
+    /* posix_spawnp() may succeed even if the binary is absent (child exits
+     * with 127), so check for the binary explicitly first. */
+    if (sys_access(GSYNCD_PREFIX "/gsyncd", X_OK) != 0) {
+        gf_msg("glusterd", GF_LOG_INFO, errno, GD_MSG_MODULE_NOT_INSTALLED,
+               GEOREP " module not installed in the system");
+        *valid_state = 0;
+        return -1;
+    }
+
     runinit(&runner);
     runner_add_args(&runner, GSYNCD_PREFIX "/gsyncd", "--version", NULL);
     runner_redir(&runner, STDOUT_FILENO, RUN_PIPE);
