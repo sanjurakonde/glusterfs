@@ -219,14 +219,15 @@ invoke_rsync(int argc, char **argv)
         goto error;
     }
 
-    /* look up sshd we are spawned from */
+    /* look up sshd we are spawned from. Since OpenSSH 9.8, the per-session
+     * process is a separate binary named "sshd-session". */
     for (pid = getpid();; pid = ppid) {
         ppid = pidinfo(pid, &name);
         if (ppid < 0) {
             fprintf(stderr, "sshd ancestor not found\n");
             goto error;
         }
-        if (strcmp(name, "sshd") == 0) {
+        if (strcmp(name, "sshd") == 0 || strcmp(name, "sshd-session") == 0) {
             GF_FREE(name);
             break;
         }
